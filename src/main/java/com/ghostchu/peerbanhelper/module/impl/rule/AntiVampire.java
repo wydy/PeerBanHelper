@@ -22,6 +22,7 @@ import java.util.Locale;
 public final class AntiVampire extends AbstractRuleFeatureModule implements Reloadable {
     private long banDuration;
     private boolean xunleiPreset;
+    private boolean bitcometPreset;
 
     @Override
     public @NotNull String getName() {
@@ -63,6 +64,7 @@ public final class AntiVampire extends AbstractRuleFeatureModule implements Relo
     public void reloadConfig() {
         this.banDuration = getConfig().getLong("ban-duration", 0);
         this.xunleiPreset = getConfig().getBoolean("presets.xunlei.enabled");
+        this.bitcometPreset = getConfig().getBoolean("presets.bitcomet.enabled");
     }
 
     @Override
@@ -73,7 +75,43 @@ public final class AntiVampire extends AbstractRuleFeatureModule implements Relo
             CheckResult checkResult = checkXunleiPreset(torrent, peer, downloader, structuredData);
             if (checkResult != null) return checkResult;
         }
+        if (bitcometPreset) {
+            task.setComment(false, "Determine if Peer is BitComet then returns the operation.");
+            CheckResult checkResult = checkBitCometPreset(torrent, peer, downloader, structuredData);
+            if (checkResult != null) return checkResult;
+        }
         return pass(structuredData);
+    }
+
+    private CheckResult checkBitCometPreset(@NotNull Torrent torrent, @NotNull Peer peer, @NotNull Downloader downloader, StructuredData<String, Object> structuredData) {
+        boolean isBitComet = false;
+        if (peer.getPeerId() != null) {
+            var peerId = peer.getPeerId().toLowerCase(Locale.ROOT);
+            if (peerId.startsWith("-bc")) {
+                isBitComet = true;
+            }
+        }
+        if (peer.getClientName() != null) {
+            var clientName = peer.getClientName().toLowerCase(Locale.ROOT);
+            if (clientName.contains("bitcomet")) {
+                isBitComet = true;
+            }
+        }
+
+        structuredData.add("isBitComet", isBitComet)
+                .add("peerId", peer.getPeerId())
+                .add("clientName", peer.getClientName())
+                .add("torrentSeeding", torrent.isSeeding());
+
+        if (!isBitComet) {
+            return null; // 不是 BitComet 客户端的直接过
+        }
+        // 不允许做种连接
+        if (torrent.isSeeding()) {
+            return new CheckResult(getClass(), PeerAction.BAN, banDuration, new TranslationComponent(Lang.MODULE_ANTI_VAMPIRE_TITLE), new TranslationComponent(Lang.MODULE_ANTI_VAMPIRE_DESCRIPTION_BITCOMET_SEEDING),
+                    StructuredData.create().add("client", "bitcomet").add("seeding", torrent.isSeeding()));
+        }
+        return null;
     }
 
     private CheckResult checkXunleiPreset(@NotNull Torrent torrent, @NotNull Peer peer, @NotNull Downloader downloader, StructuredData<String, Object> structuredData) {
